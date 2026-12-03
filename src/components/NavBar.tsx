@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Container } from "@/components/Container";
 import { StickerTypeImage } from "@/components/StickerTypeImage";
 import {
@@ -22,6 +22,18 @@ export function NavBar({ cartCount, account }: { cartCount: number; account: Nav
   const [hovered, setHovered] = useState(false);
   const showMenu = open || hovered;
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  // Tap or click outside closes the menu. Needed on touch screens: iOS doesn't focus
+  // buttons on tap, so the blur handler below never fires there.
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (!menuRef.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [open]);
 
   function closeMenu() {
     setOpen(false);
@@ -36,7 +48,7 @@ export function NavBar({ cartCount, account }: { cartCount: number; account: Nav
 
   return (
     <header className="relative z-10 bg-night">
-      <Container className="flex items-center gap-3 py-3 sm:gap-5 sm:py-3.5">
+      <Container className="flex flex-wrap items-center gap-3 py-3 sm:flex-nowrap sm:gap-5 sm:py-3.5">
         <Link href="/" className="shrink-0" aria-label="Sticker Quest home">
           <Image
             src="/brand/logo-sticker-quest.png"
@@ -48,10 +60,20 @@ export function NavBar({ cartCount, account }: { cartCount: number; account: Nav
           />
         </Link>
 
+        {/* Phones: pushes the account and cart buttons right; the search drops to its own row below. */}
+        <div aria-hidden className="flex-1 sm:hidden" />
+
         <div
-          className="relative min-w-0 flex-1"
-          onMouseEnter={() => setHovered(true)}
-          onMouseLeave={() => setHovered(false)}
+          ref={menuRef}
+          className="relative order-last min-w-0 basis-full sm:order-none sm:basis-auto sm:flex-1"
+          // Hover-to-open is for mice only: on touch screens a tap also fires mouseenter,
+          // which would keep the menu open when the pill is tapped again to close it.
+          onPointerEnter={(e) => {
+            if (e.pointerType === "mouse") setHovered(true);
+          }}
+          onPointerLeave={(e) => {
+            if (e.pointerType === "mouse") setHovered(false);
+          }}
           // Close once focus leaves the whole dropdown, so keyboard users can tab into the options.
           onBlur={(e) => {
             if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false);
@@ -94,11 +116,11 @@ export function NavBar({ cartCount, account }: { cartCount: number; account: Nav
           {showMenu && (
             // pt-2 (not mt-2) so the gap below the pill still counts as hovering the menu.
             <div className="absolute left-0 right-0 top-full z-10 pt-2">
-              <div className="relative isolate overflow-hidden rounded-[20px] border-[1.5px] border-grape bg-night shadow-card">
+              <div className="relative isolate max-h-[min(70vh,560px)] overflow-y-auto overscroll-contain rounded-[20px] border-[1.5px] border-grape bg-night shadow-card sm:max-h-none sm:overflow-hidden">
                 {/* Same grape glows as the page background, fading up from the bottom corners. */}
                 <div aria-hidden className="page-glow-left absolute bottom-0 left-0 -z-10 h-[85%] w-[70%]" />
                 <div aria-hidden className="page-glow-right absolute bottom-0 right-0 -z-10 h-[85%] w-[70%]" />
-                <div className="grid grid-cols-2 gap-1 p-2">
+                <div className="grid gap-1 p-2 sm:grid-cols-2">
                   {STICKER_TYPE_GROUPS.map((group) => (
                     <div key={group.title}>
                       <p className="px-2 py-1 text-xs font-black uppercase tracking-wide text-zap">
