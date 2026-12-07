@@ -1,5 +1,5 @@
 import { listProofsForAdmin, PROOF_ACCEPT } from "@/lib/proofs";
-import { ApproveOnBehalfButton, ProofUploadForm } from "@/components/admin/ProofForms";
+import { ApproveOnBehalfButton, DeleteProofButton, ProofUploadForm } from "@/components/admin/ProofForms";
 import {
   AdminCard,
   AdminIcon,
@@ -66,6 +66,7 @@ export async function ProofsPanel({ orderId }: { orderId: string }) {
                   Download
                 </a>
                 {p.shownStatus === "PENDING" && <ApproveOnBehalfButton proofId={p.id} />}
+                {p.status === "PENDING" && <DeleteProofButton proofId={p.id} version={p.version} />}
               </div>
             </li>
           ))}

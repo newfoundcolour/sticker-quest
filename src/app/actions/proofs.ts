@@ -10,6 +10,7 @@ import {
   PROOF_COMMENT_MAX,
   PROOF_COMMENT_MIN,
   decideProof,
+  deleteProofVersion,
   finishProofUpload,
   startProofUpload,
   type DecisionResult,
@@ -147,6 +148,28 @@ export async function finishProofUploadAction(
   } catch (error) {
     console.error("Proof upload failed:", error);
     return { ok: false, message: "Upload failed. Check the Supabase service key and the proofs bucket, then try again." };
+  }
+}
+
+/** Deletes an undecided proof version (e.g. a double upload) and renumbers the ones above it. */
+export async function deleteProofAction(proofId: string): Promise<ProofActionState> {
+  const staff = await requireStaff();
+  if (!proofIdSchema.safeParse(proofId).success) return { ok: false, message: DECISION_MESSAGES.not_found };
+  if (!(await rateLimit("proof-upload", staff.id, RATE_LIMITS.staffUploadPerUser))) {
+    return { ok: false, message: TOO_MANY_ATTEMPTS };
+  }
+
+  try {
+    const { result, orderId } = await deleteProofVersion(proofId);
+    revalidateProofPages(orderId);
+    if (result === "not_found") return { ok: false, message: DECISION_MESSAGES.not_found };
+    if (result === "already_decided") {
+      return { ok: false, message: "The customer has already decided on this version, so it can't be deleted." };
+    }
+    return { ok: true, message: "Version deleted. The versions above it have moved down by one." };
+  } catch (error) {
+    console.error("Proof delete failed:", error);
+    return { ok: false, message: "Couldn't delete that version. Please try again." };
   }
 }
 

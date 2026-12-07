@@ -295,6 +295,68 @@ async function saveProofRecord(input: {
   }
 }
 
+export type DeleteProofResult = "ok" | "not_found" | "already_decided";
+
+/**
+ * Removes a proof version nobody has decided on (e.g. an accidental double
+ * upload), then closes the gap: every higher version moves down by one, so v2
+ * becomes v1. Approved or rejected versions are history and stay.
+ *
+ * If the deleted one was the current proof the customer was looking at and no
+ * pending proof is left, the order goes back to Awaiting Proof. The order row
+ * is locked so this can't race an upload or a customer decision.
+ */
+export async function deleteProofVersion(proofId: string): Promise<{ result: DeleteProofResult; orderId?: string }> {
+  const outcome = await prisma.$transaction(async (tx) => {
+    const proof = await tx.proof.findUnique({
+      where: { id: proofId },
+      select: { id: true, orderId: true, version: true, status: true, storagePath: true },
+    });
+    if (!proof) return { result: "not_found" as const };
+
+    await tx.$queryRaw`SELECT 1 FROM "Order" WHERE "id" = ${proof.orderId} FOR UPDATE`;
+
+    // Re-read under the lock: a customer may have decided it a moment ago.
+    const fresh = await tx.proof.findUnique({ where: { id: proof.id }, select: { status: true } });
+    if (!fresh) return { result: "not_found" as const };
+    if (fresh.status !== "PENDING") return { result: "already_decided" as const, orderId: proof.orderId };
+
+    const before = await tx.proof.aggregate({ where: { orderId: proof.orderId }, _max: { version: true } });
+    const wasLatest = before._max.version === proof.version;
+
+    await tx.proof.delete({ where: { id: proof.id } });
+
+    // One at a time, lowest first, so each version lands on a number that's already free.
+    const higher = await tx.proof.findMany({
+      where: { orderId: proof.orderId, version: { gt: proof.version } },
+      orderBy: { version: "asc" },
+      select: { id: true, version: true },
+    });
+    for (const p of higher) {
+      await tx.proof.update({ where: { id: p.id }, data: { version: p.version - 1 } });
+    }
+
+    if (wasLatest) {
+      const order = await tx.order.findUnique({ where: { id: proof.orderId }, select: { status: true } });
+      if (order?.status === "AWAITING_APPROVAL") {
+        const latest = await tx.proof.findFirst({
+          where: { orderId: proof.orderId },
+          orderBy: { version: "desc" },
+          select: { status: true },
+        });
+        if (latest?.status !== "PENDING") {
+          await tx.order.update({ where: { id: proof.orderId }, data: { status: "AWAITING_PROOF" } });
+        }
+      }
+    }
+    return { result: "ok" as const, orderId: proof.orderId, storagePath: proof.storagePath };
+  });
+
+  // The record is gone, so the file is orphaned; remove it (a failure is only logged).
+  if (outcome.result === "ok") await removePrivateFile(BUCKETS.proofs, outcome.storagePath);
+  return { result: outcome.result, orderId: outcome.orderId };
+}
+
 /** Every version for the admin Proofs panel, with uploader/decider emails. */
 export async function listProofsForAdmin(orderId: string) {
   const proofs = await prisma.proof.findMany({ where: { orderId }, orderBy: { version: "desc" } });

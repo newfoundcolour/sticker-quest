@@ -3,6 +3,7 @@
 import { useActionState, useRef, useState } from "react";
 import {
   approveOnBehalfAction,
+  deleteProofAction,
   finishProofUploadAction,
   startProofUploadAction,
   type ProofActionState,
@@ -92,6 +93,43 @@ export function ProofUploadForm({ orderId, accept }: { orderId: string; accept: 
         )}
         <Message state={state} />
       </div>
+    </form>
+  );
+}
+
+/** Deletes an undecided version (e.g. uploaded twice by mistake); higher versions move down by one. */
+export function DeleteProofButton({ proofId, version }: { proofId: string; version: number }) {
+  const [state, action, pending] = useActionState<ProofActionState>(deleteProofAction.bind(null, proofId), undefined);
+  const [confirming, setConfirming] = useState(false);
+
+  if (!confirming) {
+    return (
+      <>
+        <button type="button" onClick={() => setConfirming(true)} className={SMALL_SECONDARY_BUTTON}>
+          Delete
+        </button>
+        <Message state={state} />
+      </>
+    );
+  }
+
+  return (
+    <form action={action} className="flex flex-wrap items-center gap-2 rounded-lg bg-admin-canvas px-3 py-2">
+      <span className="text-sm text-admin-ink">Delete version {version}? Later versions move down by one.</span>
+      <button
+        type="submit"
+        disabled={pending}
+        className="inline-flex h-8 items-center rounded-lg bg-coral-signal px-3 text-xs font-semibold text-white disabled:opacity-50"
+      >
+        {pending ? "Deleting…" : "Yes, delete"}
+      </button>
+      <button
+        type="button"
+        onClick={() => setConfirming(false)}
+        className="px-2 text-xs font-medium text-admin-muted hover:text-admin-ink"
+      >
+        Cancel
+      </button>
     </form>
   );
 }
