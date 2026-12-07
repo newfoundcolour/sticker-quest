@@ -46,6 +46,25 @@ export async function uploadPrivateFile(bucket: Bucket, path: string, bytes: Uin
   if (error) throw new Error(`Storage upload failed: ${error.message}`);
 }
 
+/**
+ * One-time upload ticket for a single path, so the browser can send a large
+ * file straight to Storage (Vercel caps request bodies at ~4.5 MB, so big files
+ * can't pass through a server action). The caller must have authorised the
+ * user and chosen the path; the ticket works for that path only, once.
+ */
+export async function createSignedUpload(bucket: Bucket, path: string): Promise<{ path: string; token: string }> {
+  const { data, error } = await storageClient().storage.from(bucket).createSignedUploadUrl(path);
+  if (error || !data) throw new Error(`Couldn't create upload URL: ${error?.message}`);
+  return { path: data.path, token: data.token };
+}
+
+/** Reads a stored file back (for content checks after a direct upload). Null if it isn't there. */
+export async function readPrivateFile(bucket: Bucket, path: string): Promise<Uint8Array | null> {
+  const { data, error } = await storageClient().storage.from(bucket).download(path);
+  if (error || !data) return null;
+  return new Uint8Array(await data.arrayBuffer());
+}
+
 export async function removePrivateFile(bucket: Bucket, path: string) {
   const { error } = await storageClient().storage.from(bucket).remove([path]);
   if (error) console.error("Storage remove failed:", error.message);

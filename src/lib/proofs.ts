@@ -1,8 +1,14 @@
 import "server-only";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
-import { checkUpload, type SniffedKind } from "@/lib/fileSniff";
-import { BUCKETS, randomStoragePath, removePrivateFile, uploadPrivateFile } from "@/lib/storage";
+import { cleanFilename, extensionMatches, sniffFileType, type SniffedKind } from "@/lib/fileSniff";
+import {
+  BUCKETS,
+  createSignedUpload,
+  randomStoragePath,
+  readPrivateFile,
+  removePrivateFile,
+} from "@/lib/storage";
 import type { ProofDecisionSource, ProofStatus } from "@/generated/prisma/client";
 
 export const PROOF_MAX_BYTES = 20 * 1024 * 1024;
@@ -167,21 +173,103 @@ export async function recordStaffApprovalIfPending(orderId: string, staffUserId:
 
 export type UploadProofResult = { ok: true; version: number; proofId: string } | { ok: false; error: string };
 
+export type ProofUploadTicket = { ok: true; path: string; token: string; contentType: string } | { ok: false; error: string };
+
+const PROOF_PATH_PATTERN = /^orders\/([A-Za-z0-9_-]{1,64})\/[0-9a-f-]{36}\.(png|jpg|webp|pdf)$/;
+const CONTENT_TYPE_BY_EXT: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  webp: "image/webp",
+  pdf: "application/pdf",
+};
+
 /**
- * Stores a new proof version for an order: content-checked file, random
- * storage name, version N+1, order moved to Awaiting Approval. If saving the
- * record fails, the uploaded file is removed again.
+ * Step 1 of a direct upload: pick a random path for the file and hand back a
+ * one-time ticket. Nothing is saved on the order until finishProofUpload has
+ * checked the bytes that actually arrived.
  */
-export async function uploadProof(orderId: string, file: unknown, staffUserId: string): Promise<UploadProofResult> {
+export async function startProofUpload(orderId: string, filename: unknown, size: unknown): Promise<ProofUploadTicket> {
   const order = await prisma.order.findUnique({ where: { id: orderId }, select: { id: true } });
   if (!order) return { ok: false, error: "That order doesn't exist." };
+  if (typeof filename !== "string" || typeof size !== "number" || !Number.isFinite(size) || size <= 0) {
+    return { ok: false, error: "Choose a file to upload." };
+  }
+  const mb = Math.round(PROOF_MAX_BYTES / 1024 / 1024);
+  if (size > PROOF_MAX_BYTES) return { ok: false, error: `That file is too big. The limit is ${mb} MB.` };
 
-  const check = await checkUpload(file, { maxBytes: PROOF_MAX_BYTES, allowed: PROOF_KINDS, label: "PNG, JPG, WebP or PDF" });
-  if (!check.ok) return check;
+  const ext = filename.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1];
+  const normalised = ext === "jpeg" ? "jpg" : ext;
+  if (!normalised || !(normalised in CONTENT_TYPE_BY_EXT)) {
+    return { ok: false, error: "That file type isn't supported. Use PNG, JPG, WebP or PDF." };
+  }
 
-  const storagePath = randomStoragePath(`orders/${orderId}`, check.sniffed.ext);
-  await uploadPrivateFile(BUCKETS.proofs, storagePath, check.bytes, check.sniffed.mime);
+  const storagePath = randomStoragePath(`orders/${orderId}`, normalised);
+  const ticket = await createSignedUpload(BUCKETS.proofs, storagePath);
+  return { ok: true, path: ticket.path, token: ticket.token, contentType: CONTENT_TYPE_BY_EXT[normalised] };
+}
 
+/**
+ * Step 2: the browser has uploaded the file. Re-read it from Storage, check the
+ * size and its real type from the bytes, then record it as the next proof
+ * version. A file that fails any check is deleted.
+ */
+export async function finishProofUpload(
+  orderId: string,
+  storagePath: unknown,
+  filename: unknown,
+  staffUserId: string,
+): Promise<UploadProofResult> {
+  const match = typeof storagePath === "string" ? PROOF_PATH_PATTERN.exec(storagePath) : null;
+  // The path must be one we issued for this very order.
+  if (!match || match[1] !== orderId || typeof storagePath !== "string") {
+    return { ok: false, error: "That upload doesn't belong to this order. Please try again." };
+  }
+  if (await prisma.proof.findFirst({ where: { storagePath }, select: { id: true } })) {
+    return { ok: false, error: "That file was already added as a proof." };
+  }
+
+  const bytes = await readPrivateFile(BUCKETS.proofs, storagePath);
+  if (!bytes || bytes.byteLength === 0) {
+    return { ok: false, error: "The file didn't finish uploading. Please try again." };
+  }
+
+  const cleanName = cleanFilename(typeof filename === "string" ? filename : "proof");
+  const sniffed = sniffFileType(bytes);
+  const tooBig = bytes.byteLength > PROOF_MAX_BYTES;
+  if (tooBig || !sniffed || !PROOF_KINDS.includes(sniffed.kind) || !extensionMatches(cleanName, sniffed)) {
+    await removePrivateFile(BUCKETS.proofs, storagePath);
+    return {
+      ok: false,
+      error: tooBig
+        ? `That file is too big. The limit is ${Math.round(PROOF_MAX_BYTES / 1024 / 1024)} MB.`
+        : "That file type isn't supported. Use PNG, JPG, WebP or PDF.",
+    };
+  }
+  // The file was stored under the extension we issued; it must match its bytes too.
+  if (match[2] !== sniffed.ext) {
+    await removePrivateFile(BUCKETS.proofs, storagePath);
+    return { ok: false, error: "That file type isn't supported. Use PNG, JPG, WebP or PDF." };
+  }
+
+  return saveProofRecord({
+    orderId,
+    storagePath,
+    filename: cleanName,
+    mimeType: sniffed.mime,
+    sizeBytes: bytes.byteLength,
+    staffUserId,
+  });
+}
+
+async function saveProofRecord(input: {
+  orderId: string;
+  storagePath: string;
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+  staffUserId: string;
+}): Promise<UploadProofResult> {
+  const { orderId, storagePath } = input;
   try {
     const proof = await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT 1 FROM "Order" WHERE "id" = ${orderId} FOR UPDATE`;
@@ -191,10 +279,10 @@ export async function uploadProof(orderId: string, file: unknown, staffUserId: s
           orderId,
           version: (latest._max.version ?? 0) + 1,
           storagePath,
-          originalFilename: check.filename,
-          mimeType: check.sniffed.mime,
-          sizeBytes: check.bytes.byteLength,
-          uploadedBy: staffUserId,
+          originalFilename: input.filename,
+          mimeType: input.mimeType,
+          sizeBytes: input.sizeBytes,
+          uploadedBy: input.staffUserId,
         },
       });
       await tx.order.update({ where: { id: orderId }, data: { status: "AWAITING_APPROVAL" } });

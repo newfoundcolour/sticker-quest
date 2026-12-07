@@ -10,7 +10,8 @@ import {
   PROOF_COMMENT_MAX,
   PROOF_COMMENT_MIN,
   decideProof,
-  uploadProof,
+  finishProofUpload,
+  startProofUpload,
   type DecisionResult,
 } from "@/lib/proofs";
 
@@ -99,18 +100,43 @@ export async function rejectProofAction(
 
 // ─── Staff ──────────────────────────────────────────────────────────────────
 
-export async function uploadProofAction(
-  orderId: string,
-  _prev: ProofActionState,
-  formData: FormData,
-): Promise<ProofActionState> {
+const orderIdSchema = z.string().min(1).max(64);
+
+export type ProofTicketState =
+  | { ok: true; path: string; token: string; contentType: string }
+  | { ok: false; message: string };
+
+/**
+ * Proof files go from the browser straight to Storage (Vercel won't accept a
+ * large body through a server action). Step 1: staff-only, rate-limited — hand
+ * back a one-time upload ticket for a random path on this order.
+ */
+export async function startProofUploadAction(orderId: string, filename: string, size: number): Promise<ProofTicketState> {
   const staff = await requireStaff();
+  if (!orderIdSchema.safeParse(orderId).success) return { ok: false, message: "That order doesn't exist." };
   if (!(await rateLimit("proof-upload", staff.id, RATE_LIMITS.staffUploadPerUser))) {
     return { ok: false, message: TOO_MANY_ATTEMPTS };
   }
+  try {
+    const ticket = await startProofUpload(orderId, filename, size);
+    return ticket.ok ? ticket : { ok: false, message: ticket.error };
+  } catch (error) {
+    console.error("Proof upload start failed:", error);
+    return { ok: false, message: "Upload failed. Check the Supabase service key and the proofs bucket, then try again." };
+  }
+}
+
+/** Step 2, after the browser has uploaded: check the stored bytes, record the proof, notify the customer. */
+export async function finishProofUploadAction(
+  orderId: string,
+  storagePath: string,
+  filename: string,
+): Promise<ProofActionState> {
+  const staff = await requireStaff();
+  if (!orderIdSchema.safeParse(orderId).success) return { ok: false, message: "That order doesn't exist." };
 
   try {
-    const result = await uploadProof(orderId, formData.get("file"), staff.id);
+    const result = await finishProofUpload(orderId, storagePath, filename, staff.id);
     if (!result.ok) return { ok: false, message: result.error };
 
     const order = await prisma.order.findUnique({ where: { id: orderId }, select: { email: true } });

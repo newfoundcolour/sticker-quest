@@ -1,7 +1,13 @@
 "use client";
 
-import { useActionState, useRef, useEffect, useState } from "react";
-import { approveOnBehalfAction, uploadProofAction, type ProofActionState } from "@/app/actions/proofs";
+import { useActionState, useRef, useState } from "react";
+import {
+  approveOnBehalfAction,
+  finishProofUploadAction,
+  startProofUploadAction,
+  type ProofActionState,
+} from "@/app/actions/proofs";
+import { createClient } from "@/lib/supabase/client";
 import { AdminIcon, PRIMARY_BUTTON, SMALL_SECONDARY_BUTTON } from "@/components/admin/ui";
 
 const MAX_BYTES = 20 * 1024 * 1024;
@@ -15,21 +21,51 @@ function Message({ state }: { state: ProofActionState }) {
   );
 }
 
-/** Upload a new proof version. The server re-checks size and file type from the bytes. */
+/**
+ * Upload a new proof version. The file goes straight from the browser to
+ * private Storage (a server action can't take a large body on Vercel); the
+ * server then re-reads it and re-checks size and file type from the bytes.
+ */
 export function ProofUploadForm({ orderId, accept }: { orderId: string; accept: string }) {
-  const [state, action, pending] = useActionState<ProofActionState, FormData>(
-    uploadProofAction.bind(null, orderId),
-    undefined,
-  );
+  const [state, setState] = useState<ProofActionState>(undefined);
+  const [pending, setPending] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
   const [tooBig, setTooBig] = useState(false);
 
-  useEffect(() => {
-    if (state?.ok) formRef.current?.reset();
-  }, [state]);
+  async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const file = new FormData(event.currentTarget).get("file");
+    if (!(file instanceof File) || file.size === 0) {
+      setState({ ok: false, message: "Choose a file to upload." });
+      return;
+    }
+    setPending(true);
+    setState(undefined);
+    try {
+      const ticket = await startProofUploadAction(orderId, file.name, file.size);
+      if (!ticket.ok) {
+        setState({ ok: false, message: ticket.message });
+        return;
+      }
+      const { error } = await createClient()
+        .storage.from("proofs")
+        .uploadToSignedUrl(ticket.path, ticket.token, file, { contentType: ticket.contentType });
+      if (error) {
+        setState({ ok: false, message: "The upload didn't go through. Check your connection and try again." });
+        return;
+      }
+      const result = await finishProofUploadAction(orderId, ticket.path, file.name);
+      setState(result);
+      if (result?.ok) formRef.current?.reset();
+    } catch {
+      setState({ ok: false, message: "The upload didn't go through. Check your connection and try again." });
+    } finally {
+      setPending(false);
+    }
+  }
 
   return (
-    <form ref={formRef} action={action} className="flex flex-col gap-3">
+    <form ref={formRef} onSubmit={onSubmit} className="flex flex-col gap-3">
       <label className="flex flex-col gap-2 rounded-xl border border-dashed border-admin-line bg-admin-canvas/50 px-4 py-4 text-sm text-admin-muted transition-colors hover:border-grape/40">
         <span className="flex items-center gap-2 font-medium text-admin-ink">
           <AdminIcon name="upload" className="size-4 text-grape" />
