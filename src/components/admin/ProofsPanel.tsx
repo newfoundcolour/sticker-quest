@@ -42,6 +42,13 @@ export async function ProofsPanel({ orderId }: { orderId: string }) {
                 <ProofStatusBadge status={p.shownStatus} />
               </div>
 
+              {p.staffNote && (
+                <p className="whitespace-pre-wrap rounded-lg bg-admin-canvas px-3 py-2 text-sm text-admin-ink">
+                  <span className="font-semibold">Your note: </span>
+                  {p.staffNote}
+                </p>
+              )}
+
               {p.decidedAt && (
                 <p className="text-sm text-admin-muted">
                   {p.status === "APPROVED" ? "Approved" : "Changes requested"} {formatAdminDateTime(p.decidedAt)}

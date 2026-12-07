@@ -289,6 +289,9 @@ model Proof {
   mimeType         String
   sizeBytes        Int
 
+  /// Optional plain-text note from staff, shown to the customer with this version.
+  staffNote       String?
+
   status          ProofStatus          @default(PENDING)
   customerComment String?
   decidedAt       DateTime?

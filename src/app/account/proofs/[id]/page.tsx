@@ -66,6 +66,12 @@ export default async function ProofPage({ params }: { params: Promise<{ id: stri
         </StepCard>
 
         <div className="flex flex-col gap-6">
+          {proof.staffNote && (
+            <StepCard icon="💬" title="A note from our team">
+              <p className="whitespace-pre-wrap p-5 text-sm text-ink">{proof.staffNote}</p>
+            </StepCard>
+          )}
+
           <StepCard icon="✅" title="Your decision">
             <div className="p-5">
               {actionable ? (

@@ -12,6 +12,7 @@ import { createClient } from "@/lib/supabase/client";
 import { AdminIcon, PRIMARY_BUTTON, SMALL_SECONDARY_BUTTON } from "@/components/admin/ui";
 
 const MAX_BYTES = 20 * 1024 * 1024;
+const NOTE_MAX = 1000; // keep in step with PROOF_NOTE_MAX in lib/proofs.ts
 
 function Message({ state }: { state: ProofActionState }) {
   if (!state) return null;
@@ -35,7 +36,9 @@ export function ProofUploadForm({ orderId, accept }: { orderId: string; accept: 
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const file = new FormData(event.currentTarget).get("file");
+    const data = new FormData(event.currentTarget);
+    const file = data.get("file");
+    const note = String(data.get("note") ?? "");
     if (!(file instanceof File) || file.size === 0) {
       setState({ ok: false, message: "Choose a file to upload." });
       return;
@@ -55,7 +58,7 @@ export function ProofUploadForm({ orderId, accept }: { orderId: string; accept: 
         setState({ ok: false, message: "The upload didn't go through. Check your connection and try again." });
         return;
       }
-      const result = await finishProofUploadAction(orderId, ticket.path, file.name);
+      const result = await finishProofUploadAction(orderId, ticket.path, file.name, note);
       setState(result);
       if (result?.ok) formRef.current?.reset();
     } catch {
@@ -80,6 +83,18 @@ export function ProofUploadForm({ orderId, accept }: { orderId: string; accept: 
           required
           onChange={(e) => setTooBig((e.target.files?.[0]?.size ?? 0) > MAX_BYTES)}
           className="text-sm text-admin-ink file:mr-3 file:h-8 file:cursor-pointer file:rounded-lg file:border file:border-solid file:border-admin-line file:bg-white file:px-3 file:text-xs file:font-semibold file:text-admin-ink hover:file:bg-admin-canvas"
+        />
+      </label>
+      <label className="flex flex-col gap-1.5 text-sm">
+        <span className="font-medium text-admin-ink">
+          Note for the customer <span className="font-normal text-admin-muted">(optional, shown with this version)</span>
+        </span>
+        <textarea
+          name="note"
+          rows={3}
+          maxLength={NOTE_MAX}
+          placeholder="e.g. We've added a 2 mm bleed and moved the logo away from the edge."
+          className="w-full rounded-lg border border-admin-line bg-white px-3 py-2 text-sm text-admin-ink placeholder:text-admin-faint focus:border-grape focus:outline-none"
         />
       </label>
       <div className="flex flex-wrap items-center gap-3">

@@ -9,6 +9,7 @@ import { prisma } from "@/lib/prisma";
 import {
   PROOF_COMMENT_MAX,
   PROOF_COMMENT_MIN,
+  PROOF_NOTE_MAX,
   decideProof,
   deleteProofVersion,
   finishProofUpload,
@@ -103,6 +104,12 @@ export async function rejectProofAction(
 
 const orderIdSchema = z.string().min(1).max(64);
 
+/** Optional plain-text note shown to the customer with the proof. */
+const noteSchema = z
+  .string()
+  .trim()
+  .max(PROOF_NOTE_MAX, `Keep the note under ${PROOF_NOTE_MAX.toLocaleString("en-ZA")} characters.`);
+
 export type ProofTicketState =
   | { ok: true; path: string; token: string; contentType: string }
   | { ok: false; message: string };
@@ -132,12 +139,16 @@ export async function finishProofUploadAction(
   orderId: string,
   storagePath: string,
   filename: string,
+  note: string,
 ): Promise<ProofActionState> {
   const staff = await requireStaff();
   if (!orderIdSchema.safeParse(orderId).success) return { ok: false, message: "That order doesn't exist." };
 
+  const parsedNote = noteSchema.safeParse(note);
+  if (!parsedNote.success) return { ok: false, message: parsedNote.error.issues[0].message };
+
   try {
-    const result = await finishProofUpload(orderId, storagePath, filename, staff.id);
+    const result = await finishProofUpload(orderId, storagePath, filename, staff.id, parsedNote.data || null);
     if (!result.ok) return { ok: false, message: result.error };
 
     const order = await prisma.order.findUnique({ where: { id: orderId }, select: { email: true } });

@@ -16,6 +16,7 @@ export const PROOF_KINDS: SniffedKind[] = ["png", "jpeg", "webp", "pdf"];
 export const PROOF_ACCEPT = ".png,.jpg,.jpeg,.webp,.pdf";
 export const PROOF_COMMENT_MIN = 3;
 export const PROOF_COMMENT_MAX = 2000;
+export const PROOF_NOTE_MAX = 1000;
 
 /** How a proof reads to people: its stored status, or "superseded" once a newer version exists. */
 export type ProofDisplayStatus = ProofStatus | "SUPERSEDED";
@@ -218,6 +219,7 @@ export async function finishProofUpload(
   storagePath: unknown,
   filename: unknown,
   staffUserId: string,
+  staffNote: string | null = null,
 ): Promise<UploadProofResult> {
   const match = typeof storagePath === "string" ? PROOF_PATH_PATTERN.exec(storagePath) : null;
   // The path must be one we issued for this very order.
@@ -258,6 +260,7 @@ export async function finishProofUpload(
     mimeType: sniffed.mime,
     sizeBytes: bytes.byteLength,
     staffUserId,
+    staffNote,
   });
 }
 
@@ -268,6 +271,7 @@ async function saveProofRecord(input: {
   mimeType: string;
   sizeBytes: number;
   staffUserId: string;
+  staffNote: string | null;
 }): Promise<UploadProofResult> {
   const { orderId, storagePath } = input;
   try {
@@ -283,6 +287,7 @@ async function saveProofRecord(input: {
           mimeType: input.mimeType,
           sizeBytes: input.sizeBytes,
           uploadedBy: input.staffUserId,
+          staffNote: input.staffNote,
         },
       });
       await tx.order.update({ where: { id: orderId }, data: { status: "AWAITING_APPROVAL" } });
